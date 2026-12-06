@@ -619,10 +619,21 @@ a{color:var(--teal);font-weight:700}
       <div class="field hidden" id="fTxSection">
         <div class="detail-block" style="margin-top:2px">
           <h3>Detail Transaksi</h3>
-          <p class="muted small" style="line-height:1.5;margin-bottom:12px">Diisi saat status Sukses Transaksi. Total akhir dihitung otomatis dari total belanja dikurangi potongan voucher.</p>
+          <p class="muted small" style="line-height:1.5;margin-bottom:12px">Diisi saat status Sukses Transaksi. Total belanja mengikuti total produk yang dibeli. Total akhir = total belanja dikurangi potongan voucher.</p>
           <div class="field">
-            <label for="fTxProduk">Produk yang Dibeli *</label>
-            <input type="text" id="fTxProduk" placeholder="Contoh: Sofa 3-seater Heim Studio">
+            <label>Produk yang Dibeli *</label>
+            <div id="fTxProdSelected"></div>
+            <div class="inline-form" style="margin-top:8px">
+              <input type="text" id="fTxProdQuery" placeholder="Cari di Katalog Dekoruma, contoh: sofa bed, meja makan">
+              <button type="button" class="btn btn-teal btn-sm" id="fTxProdSearchBtn">Cari Produk</button>
+            </div>
+            <div id="fTxProdStatus" class="search-status muted"></div>
+            <div id="fTxProdResults"></div>
+            <div class="inline-form" style="margin-top:10px">
+              <input type="url" id="fTxProdUrl" placeholder="Atau tempel tautan produk dekoruma.com">
+              <button type="button" class="btn btn-sm" id="fTxPasteBtn">Ambil dari Tautan</button>
+            </div>
+            <div id="fTxPasteArea"></div>
           </div>
           <div class="field">
             <label for="fTxInvoice">No Invoice *</label>
@@ -641,8 +652,9 @@ a{color:var(--teal);font-weight:700}
             <input type="text" id="fTxVoucher" placeholder="Contoh: DEKORUMA10 — kosongkan bila tidak ada">
           </div>
           <div class="field">
-            <label for="fTxTotal">Total Belanja (Rp) *</label>
-            <input type="number" id="fTxTotal" min="0" step="1000" placeholder="0">
+            <label>Total Belanja (Rp)</label>
+            <div id="fTxTotalText" style="font-size:22px;font-weight:800">Rp0</div>
+            <p class="muted small" style="margin-top:6px;line-height:1.5">Otomatis dari total produk yang dibeli (harga × jumlah).</p>
           </div>
           <div class="field">
             <label for="fTxPotongan">Potongan Voucher (Rp) <span class="opt">(opsional)</span></label>
@@ -1852,8 +1864,16 @@ $("addLeadBtn").addEventListener("click", function(){
   $("fProdQuery").value = "";
   $("fProdUrl").value = "";
   txInvoicePdf = null;
+  txProducts = [];
+  txProdResults = [];
+  txPastePreview = null;
+  $("fTxProdQuery").value = "";
+  $("fTxProdUrl").value = "";
+  $("fTxProdResults").innerHTML = "";
+  $("fTxProdStatus").textContent = "";
+  $("fTxPasteArea").innerHTML = "";
   renderTxPdfStatus();
-  updateTxAkhir();
+  renderTxProducts();
   $("leadFormBadge").textContent = "Lead Baru";
   $("leadFormTitle").textContent = "Tambah Lead";
   $("deleteLeadBtn").classList.add("hidden");
@@ -1880,16 +1900,29 @@ function openEditLead(id){
   $("fProdQuery").value = "";
   $("fProdUrl").value = "";
   renderFormProducts();
-  $("fTxProduk").value = l.txProduk || "";
+  if (l.txItems && l.txItems.length) {
+    txProducts = l.txItems.map(function(p){ return { name: p.name || "", price: p.price || 0, listPrice: p.listPrice || null, image: p.image || "", url: p.url || "", sku: p.sku || "", qty: Math.max(1, Number(p.qty) || 1) }; });
+  } else if (l.txProduk) {
+    txProducts = [{ name: l.txProduk, price: Number(l.txTotal) || 0, listPrice: null, image: "", url: "", sku: "", qty: 1 }];
+  } else {
+    txProducts = [];
+  }
+  txProdResults = [];
+  txPastePreview = null;
+  $("fTxProdQuery").value = "";
+  $("fTxProdUrl").value = "";
+  $("fTxProdResults").innerHTML = "";
+  $("fTxProdStatus").textContent = "";
+  $("fTxPasteArea").innerHTML = "";
   $("fTxInvoice").value = l.txInvoice || "";
   $("fTxKirim").value = l.txKirim || "";
   $("fTxRakit").value = l.txRakit || "";
   $("fTxVoucher").value = l.txVoucher || "";
-  $("fTxTotal").value = (l.txTotal != null && l.txTotal !== "") ? l.txTotal : "";
   $("fTxPotongan").value = (l.txPotongan != null && l.txPotongan !== "") ? l.txPotongan : "";
   txInvoicePdf = (l.invoicePdf && l.invoicePdf.data) ? { name: l.invoicePdf.name || "invoice.pdf", size: l.invoicePdf.size || 0, data: l.invoicePdf.data } : null;
   $("fTxPdfFile").value = "";
   renderTxPdfStatus();
+  renderTxProducts();
   toggleTxSection();
   $("leadFormBadge").textContent = "Edit Lead";
   $("leadFormTitle").textContent = "Edit Lead";
@@ -1913,7 +1946,7 @@ $("leadForm").addEventListener("submit", function(e){
     if (!nextVal && !fNextTouched) nextVal = addDaysStr(todayStr(), 1);
   }
   const isTx = status === "Sukses Transaksi";
-  const txTotal = Number($("fTxTotal").value) || 0;
+  const txTotal = txTotalSum();
   const txPot = Number($("fTxPotongan").value) || 0;
   const data = {
     nama: $("fNama").value.trim(),
@@ -1925,7 +1958,8 @@ $("leadForm").addEventListener("submit", function(e){
     nextFollowUp: nextVal,
     followUpManual: manual,
     products: formProducts.slice(),
-    txProduk: isTx ? $("fTxProduk").value.trim() : null,
+    txItems: isTx ? txProducts.map(function(p){ return { name: p.name || "", price: Number(p.price) || 0, listPrice: p.listPrice || null, image: p.image || "", url: p.url || "", sku: p.sku || "", qty: Math.max(1, Number(p.qty) || 1) }; }) : null,
+    txProduk: isTx ? txProducts.map(function(p){ return p.name || ""; }).join(", ") : null,
     txInvoice: isTx ? $("fTxInvoice").value.trim() : null,
     txKirim: isTx ? ($("fTxKirim").value || null) : null,
     txRakit: isTx ? ($("fTxRakit").value || null) : null,
@@ -1939,7 +1973,7 @@ $("leadForm").addEventListener("submit", function(e){
   };
   if (!data.nama || !data.wa) { toast("Nama dan nomor WA wajib diisi."); return; }
   if (isTx) {
-    if (!$("fTxProduk").value.trim()) { toast("Produk yang dibeli wajib diisi untuk status Sukses Transaksi."); return; }
+    if (!txProducts.length) { toast("Tambah minimal 1 produk yang dibeli untuk status Sukses Transaksi."); return; }
     if (!$("fTxInvoice").value.trim()) { toast("No invoice wajib diisi untuk status Sukses Transaksi."); return; }
     if (!$("fTxKirim").value) { toast("Tanggal pengiriman wajib diisi untuk status Sukses Transaksi."); return; }
     if (txTotal <= 0) { toast("Total belanja wajib diisi untuk status Sukses Transaksi."); return; }
@@ -2065,7 +2099,9 @@ function renderDetail(){
     const td = String(l.transactionDate || l.dealAt || "").slice(0, 10);
     kvRows += "<dt>Transaksi</dt><dd>" + (td ? fmtDate(td) : "-") + "</dd>";
     if (td) kvRows += "<dt>Cek Kepuasan</dt><dd>" + fmtDate(addDaysStr(td, 5)) + "</dd>";
-    if (l.txProduk) kvRows += "<dt>Produk Dibeli</dt><dd>" + esc(l.txProduk) + "</dd>";
+    if (l.txItems && l.txItems.length) {
+      kvRows += "<dt>Produk Dibeli</dt><dd>" + l.txItems.map(function(p){ return esc(p.name || "") + " &times; " + (Math.max(1, Number(p.qty) || 1)) + " — " + fmtRp((Number(p.price) || 0) * (Math.max(1, Number(p.qty) || 1))); }).join("<br>") + "</dd>";
+    } else if (l.txProduk) kvRows += "<dt>Produk Dibeli</dt><dd>" + esc(l.txProduk) + "</dd>";
     if (l.txInvoice) kvRows += "<dt>No Invoice</dt><dd>" + esc(l.txInvoice) + "</dd>";
     if (l.txKirim) kvRows += "<dt>Tgl Pengiriman</dt><dd>" + fmtDate(l.txKirim) + "</dd>";
     if (l.txRakit) kvRows += "<dt>Tgl Perakitan</dt><dd>" + fmtDate(l.txRakit) + "</dd>";
@@ -2537,18 +2573,139 @@ function setFormStatus(s){
 
 /* ---------------- Detail transaksi (status Sukses) ---------------- */
 let txInvoicePdf = null; /* {name, size, data} data URL PDF, atau null */
+let txProducts = []; /* produk dibeli: {name, price, listPrice, image, url, sku, qty} */
+let txProdResults = [];
+let txPastePreview = null;
 function toggleTxSection(){
   const show = $("fStatus").value === "Sukses Transaksi";
   $("fTxSection").classList.toggle("hidden", !show);
-  if (show && !$("fTxProduk").value.trim() && formProducts.length) {
-    $("fTxProduk").value = formProducts[0].name || "";
+  if (show && !txProducts.length && formProducts.length) {
+    txProducts = formProducts.map(function(p){ return { name: p.name || "", price: p.price || 0, listPrice: p.listPrice || null, image: p.image || "", url: p.url || "", sku: p.sku || "", qty: 1 }; });
+  }
+  renderTxProducts();
+}
+function txTotalSum(){
+  return txProducts.reduce(function(s, p){ return s + (Number(p.price) || 0) * (Math.max(1, Number(p.qty) || 1)); }, 0);
+}
+function updateTxAkhir(){
+  const total = txTotalSum();
+  const pot = Number($("fTxPotongan").value) || 0;
+  $("fTxTotalText").textContent = fmtRp(total);
+  $("fTxAkhir").textContent = fmtRp(Math.max(0, total - pot));
+}
+function renderTxProducts(){
+  const el = $("fTxProdSelected");
+  if (!txProducts.length) {
+    el.innerHTML = '<p class="muted small">Belum ada produk. Cari dari Katalog Dekoruma di bawah ini.</p>';
+  } else {
+    el.innerHTML = txProducts.map(function(p, i){
+      const line = (Number(p.price) || 0) * (Math.max(1, Number(p.qty) || 1));
+      return '<div class="prod-item">' + thumbHtml(p) +
+        '<div class="prod-info"><div class="prod-name">' + esc(p.name) + "</div>" +
+        "<div>" + (p.listPrice ? '<span class="price-list">' + fmtRp(p.listPrice) + "</span>" : "") + '<span class="price">' + (p.price ? fmtRp(p.price) : "Harga belum terbaca") + "</span></div>" +
+        '<div class="prod-actions" style="align-items:center">' +
+          '<button type="button" class="btn btn-sm" onclick="txChangeQty(' + i + ',-1)">&minus;</button>' +
+          '<span style="min-width:26px;text-align:center;font-weight:700">' + (Math.max(1, Number(p.qty) || 1)) + "</span>" +
+          '<button type="button" class="btn btn-sm" onclick="txChangeQty(' + i + ',1)">+</button>' +
+          '<span class="price" style="margin-left:4px">' + fmtRp(line) + "</span>" +
+          '<button type="button" class="btn btn-sm btn-danger" onclick="txRemoveProduct(' + i + ')">Hapus</button>' +
+        "</div></div></div>";
+    }).join("");
   }
   updateTxAkhir();
 }
-function updateTxAkhir(){
-  const total = Number($("fTxTotal").value) || 0;
-  const pot = Number($("fTxPotongan").value) || 0;
-  $("fTxAkhir").textContent = fmtRp(Math.max(0, total - pot));
+function txChangeQty(i, d){
+  const p = txProducts[i];
+  if (!p) return;
+  p.qty = Math.max(1, (Number(p.qty) || 1) + d);
+  renderTxProducts();
+}
+function txRemoveProduct(i){
+  txProducts.splice(i, 1);
+  renderTxProducts();
+}
+function txAddProduct(idx){
+  const p = txProdResults[idx];
+  if (!p) return;
+  const ex = txProducts.find(function(x){ return (p.sku && x.sku && x.sku === p.sku) || (p.url && x.url && x.url === p.url); });
+  if (ex) { ex.qty = (Number(ex.qty) || 1) + 1; }
+  else { txProducts.push({ name: p.name || "", price: p.price || 0, listPrice: p.listPrice || null, image: p.image || "", url: p.url || "", sku: p.sku || "", qty: 1 }); }
+  renderTxProducts();
+}
+function txProductResultHtml(p, idx){
+  return '<div class="prod-item">' + thumbHtml(p) +
+    '<div class="prod-info"><div class="prod-name">' + esc(p.name) + "</div>" +
+    "<div>" + (p.listPrice ? '<span class="price-list">' + fmtRp(p.listPrice) + "</span>" : "") + '<span class="price">' + (p.price ? fmtRp(p.price) : "Harga belum terbaca") + "</span></div>" +
+    '<div class="prod-actions">' +
+      '<button type="button" class="btn btn-sm btn-teal" onclick="txAddProduct(' + idx + ')">Tambah</button>' +
+      (p.url ? '<a class="btn btn-sm" href="' + esc(p.url) + '" target="_blank" rel="noopener">Buka</a>' : "") +
+    "</div></div></div>";
+}
+function txRunSearch(){
+  const q = $("fTxProdQuery").value.trim();
+  const statusEl = $("fTxProdStatus");
+  const resEl = $("fTxProdResults");
+  if (!q) { statusEl.textContent = "Isi dulu kata kuncinya, contoh: sofa bed."; return; }
+  const btn = $("fTxProdSearchBtn");
+  btn.disabled = true; btn.textContent = "Mencari...";
+  statusEl.textContent = 'Mencari "' + q + '" di Katalog Dekoruma...';
+  resEl.innerHTML = "";
+  searchDekoruma(q).then(function(res){
+    txProdResults = res;
+    if (res.length) {
+      statusEl.textContent = "Ditemukan " + res.length + " produk dari Katalog Dekoruma:";
+      resEl.innerHTML = res.map(txProductResultHtml).join("");
+    } else {
+      statusEl.textContent = 'Tidak ada produk yang cocok dengan "' + q + '". Coba kata lain, misalnya nama produknya atau jenisnya.';
+    }
+  }).catch(function(){
+    statusEl.textContent = "Pencarian Katalog Dekoruma sedang tidak bisa dijangkau. Coba lagi sebentar, atau pakai cara tempel tautan produk di bawah.";
+  }).finally(function(){ btn.disabled = false; btn.textContent = "Cari Produk"; });
+}
+function txRunPasteUrl(){
+  const url = $("fTxProdUrl").value.trim();
+  const area = $("fTxPasteArea");
+  if (!url || url.indexOf("dekoruma.com") === -1) {
+    area.innerHTML = '<p class="search-status" style="color:var(--red)">Tempel tautan produk dekoruma.com yang valid dulu ya.</p>';
+    return;
+  }
+  area.innerHTML = '<p class="search-status muted">Mengambil data produk dari tautan...</p>';
+  const sku = skuFromUrl(url);
+  const showPreview = function(p){
+    txPastePreview = p;
+    area.innerHTML = '<div class="prod-item">' + thumbHtml(p) +
+      '<div class="prod-info"><div class="prod-name">' + esc(p.name) + "</div>" +
+      "<div>" + (p.listPrice ? '<span class="price-list">' + fmtRp(p.listPrice) + "</span>" : "") + '<span class="price">' + (p.price ? fmtRp(p.price) : "Harga belum terbaca") + "</span></div>" +
+      '<div class="prod-actions"><button type="button" class="btn btn-sm btn-teal" onclick="txSavePastePreview()">Tambah Produk Ini</button>' +
+      '<a class="btn btn-sm" href="' + esc(p.url) + '" target="_blank" rel="noopener">Buka</a></div></div></div>';
+  };
+  const viaPage = function(){
+    fetchViaProxiesFast(url).then(function(html){
+      if (!html) {
+        area.innerHTML = '<p class="search-status" style="color:var(--red)">Tautan sedang tidak bisa dijangkau. Coba lagi sebentar, atau cari produknya lewat pencarian di atas.</p>';
+        return;
+      }
+      showPreview(parseProductPage(html, url));
+    });
+  };
+  if (sku) {
+    algoliaSearch(sku, 5).then(function(hits){
+      const exact = hits.find(function(p){ return p.sku === sku; });
+      if (exact) showPreview(exact); else viaPage();
+    }).catch(viaPage);
+  } else {
+    viaPage();
+  }
+}
+function txSavePastePreview(){
+  if (!txPastePreview) return;
+  const p = txPastePreview;
+  const ex = txProducts.find(function(x){ return (p.sku && x.sku && x.sku === p.sku) || (p.url && x.url && x.url === p.url); });
+  if (ex) { ex.qty = (Number(ex.qty) || 1) + 1; }
+  else { txProducts.push({ name: p.name || "", price: p.price || 0, listPrice: p.listPrice || null, image: p.image || "", url: p.url || "", sku: p.sku || "", qty: 1 }); }
+  txPastePreview = null;
+  $("fTxPasteArea").innerHTML = "";
+  renderTxProducts();
 }
 function renderTxPdfStatus(){
   const st = $("fTxPdfStatus");
@@ -2562,8 +2719,10 @@ function renderTxPdfStatus(){
     $("fTxPdfRemove").classList.add("hidden");
   }
 }
-$("fTxTotal").addEventListener("input", updateTxAkhir);
 $("fTxPotongan").addEventListener("input", updateTxAkhir);
+$("fTxProdSearchBtn").addEventListener("click", txRunSearch);
+$("fTxPasteBtn").addEventListener("click", txRunPasteUrl);
+$("fTxProdQuery").addEventListener("keydown", function(e){ if (e.key === "Enter") { e.preventDefault(); txRunSearch(); } });
 $("fTxPdfFile").addEventListener("change", function(){
   const file = this.files && this.files[0];
   if (!file) return;
@@ -2931,7 +3090,7 @@ if ("serviceWorker" in navigator) {
 /* Pemeriksaan versi otomatis: saat aplikasi dibuka kembali (tab terlihat
    atau jendela fokus) dan server sudah punya versi baru, muat ulang agar
    tampilan tidak tertinggal versi lama. Gagal baca = diam, tidak blokir. */
-const APP_VERSION = "2026-12-06T16:25Z";
+const APP_VERSION = "2026-12-06T16:45Z";
 var lastVersionCheck = 0;
 function checkAppVersion() {
   if (document.hidden) return;
