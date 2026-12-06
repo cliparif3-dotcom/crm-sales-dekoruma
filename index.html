@@ -619,7 +619,7 @@ a{color:var(--teal);font-weight:700}
       <div class="field hidden" id="fTxSection">
         <div class="detail-block" style="margin-top:2px">
           <h3>Detail Transaksi</h3>
-          <p class="muted small" style="line-height:1.5;margin-bottom:12px">Diisi saat status Sukses Transaksi. Total belanja mengikuti total produk yang dibeli. Total akhir = total belanja dikurangi potongan voucher.</p>
+          <p class="muted small" style="line-height:1.5;margin-bottom:12px">Diisi saat status Sukses Transaksi. Total belanja mengikuti total produk yang dibeli. Total akhir = total belanja dikurangi potongan voucher dan diskon Kombo Hemat.</p>
           <div class="field">
             <label>Produk yang Dibeli *</label>
             <div id="fTxProdSelected"></div>
@@ -635,6 +635,15 @@ a{color:var(--teal);font-weight:700}
             </div>
             <div id="fTxPasteArea"></div>
           </div>
+          <div class="field" style="margin-top:10px">
+            <label>Set Kombo Hemat</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn btn-sm" id="fTxKomboLoadBtn">Muat Set Kombo Hemat</button>
+            </div>
+            <p class="muted small" style="margin-top:6px;line-height:1.5">Set dari dekoruma.com/promosi/kombo-hemat-2026 — beli 1 set furnitur, ekstra diskon 10% dari subtotal set (dihitung otomatis).</p>
+            <div id="fTxKomboStatus" class="search-status muted"></div>
+            <div id="fTxKomboResults"></div>
+          </div>
           <div class="field">
             <label for="fTxInvoice">No Invoice *</label>
             <input type="text" id="fTxInvoice" placeholder="Contoh: INV/2026/XII/001">
@@ -648,8 +657,11 @@ a{color:var(--teal);font-weight:700}
             <input type="date" id="fTxRakit">
           </div>
           <div class="field">
-            <label for="fTxVoucher">Voucher yang Dipakai <span class="opt">(opsional)</span></label>
-            <input type="text" id="fTxVoucher" placeholder="Contoh: DEKORUMA10 — kosongkan bila tidak ada">
+            <label for="fTxVoucher">Voucher yang Dipakai <span class="opt">(pilih dari Voucher Tersedia dekoruma.com)</span></label>
+            <select id="fTxVoucher"></select>
+            <input type="text" id="fTxVoucherManual" class="hidden" style="margin-top:8px" placeholder="Tulis kode voucher lainnya">
+            <div id="fTxVoucherStatus" class="search-status muted"></div>
+            <p class="muted small" style="margin-top:6px;line-height:1.5">Daftar voucher per Desember 2026 (BNI &amp; Mega s.d. 31 Des 2026). Potongan terisi otomatis sesuai aturan voucher — masih bisa diubah manual.</p>
           </div>
           <div class="field">
             <label>Total Belanja (Rp)</label>
@@ -659,6 +671,11 @@ a{color:var(--teal);font-weight:700}
           <div class="field">
             <label for="fTxPotongan">Potongan Voucher (Rp) <span class="opt">(opsional)</span></label>
             <input type="number" id="fTxPotongan" min="0" step="1000" placeholder="0">
+          </div>
+          <div class="field hidden" id="fTxKomboDiskonRow">
+            <label>Diskon Kombo Hemat 10% (Rp)</label>
+            <div id="fTxKomboDiskonText" style="font-size:18px;font-weight:700">Rp0</div>
+            <p class="muted small" style="margin-top:6px;line-height:1.5">Otomatis 10% dari subtotal produk Kombo Hemat di atas.</p>
           </div>
           <div class="field">
             <label>Total Akhir (Rp)</label>
@@ -1874,6 +1891,9 @@ $("addLeadBtn").addEventListener("click", function(){
   $("fTxPasteArea").innerHTML = "";
   renderTxPdfStatus();
   renderTxProducts();
+  buildVoucherOptions();
+  $("fTxVoucherManual").classList.add("hidden");
+  $("fTxVoucherStatus").textContent = "";
   $("leadFormBadge").textContent = "Lead Baru";
   $("leadFormTitle").textContent = "Tambah Lead";
   $("deleteLeadBtn").classList.add("hidden");
@@ -1901,7 +1921,7 @@ function openEditLead(id){
   $("fProdUrl").value = "";
   renderFormProducts();
   if (l.txItems && l.txItems.length) {
-    txProducts = l.txItems.map(function(p){ return { name: p.name || "", price: p.price || 0, listPrice: p.listPrice || null, image: p.image || "", url: p.url || "", sku: p.sku || "", qty: Math.max(1, Number(p.qty) || 1) }; });
+    txProducts = l.txItems.map(function(p){ return { name: p.name || "", price: p.price || 0, listPrice: p.listPrice || null, image: p.image || "", url: p.url || "", sku: p.sku || "", qty: Math.max(1, Number(p.qty) || 1), kombo: p.kombo || null }; });
   } else if (l.txProduk) {
     txProducts = [{ name: l.txProduk, price: Number(l.txTotal) || 0, listPrice: null, image: "", url: "", sku: "", qty: 1 }];
   } else {
@@ -1917,7 +1937,12 @@ function openEditLead(id){
   $("fTxInvoice").value = l.txInvoice || "";
   $("fTxKirim").value = l.txKirim || "";
   $("fTxRakit").value = l.txRakit || "";
-  $("fTxVoucher").value = l.txVoucher || "";
+  buildVoucherOptions();
+  const savedV = l.txVoucher || "";
+  if (savedV && voucherByCode(savedV)) { $("fTxVoucher").value = savedV; $("fTxVoucherManual").classList.add("hidden"); }
+  else if (savedV) { $("fTxVoucher").value = "LAINNYA"; $("fTxVoucherManual").value = savedV; $("fTxVoucherManual").classList.remove("hidden"); }
+  else { $("fTxVoucher").value = ""; $("fTxVoucherManual").classList.add("hidden"); }
+  $("fTxVoucherStatus").textContent = "";
   $("fTxPotongan").value = (l.txPotongan != null && l.txPotongan !== "") ? l.txPotongan : "";
   txInvoicePdf = (l.invoicePdf && l.invoicePdf.data) ? { name: l.invoicePdf.name || "invoice.pdf", size: l.invoicePdf.size || 0, data: l.invoicePdf.data } : null;
   $("fTxPdfFile").value = "";
@@ -1958,15 +1983,16 @@ $("leadForm").addEventListener("submit", function(e){
     nextFollowUp: nextVal,
     followUpManual: manual,
     products: formProducts.slice(),
-    txItems: isTx ? txProducts.map(function(p){ return { name: p.name || "", price: Number(p.price) || 0, listPrice: p.listPrice || null, image: p.image || "", url: p.url || "", sku: p.sku || "", qty: Math.max(1, Number(p.qty) || 1) }; }) : null,
+    txItems: isTx ? txProducts.map(function(p){ return { name: p.name || "", price: Number(p.price) || 0, listPrice: p.listPrice || null, image: p.image || "", url: p.url || "", sku: p.sku || "", qty: Math.max(1, Number(p.qty) || 1), kombo: p.kombo || null }; }) : null,
     txProduk: isTx ? txProducts.map(function(p){ return p.name || ""; }).join(", ") : null,
     txInvoice: isTx ? $("fTxInvoice").value.trim() : null,
     txKirim: isTx ? ($("fTxKirim").value || null) : null,
     txRakit: isTx ? ($("fTxRakit").value || null) : null,
-    txVoucher: isTx ? $("fTxVoucher").value.trim() : null,
+    txVoucher: isTx ? currentTxVoucher() : null,
     txTotal: isTx ? txTotal : null,
     txPotongan: isTx ? txPot : null,
-    txAkhir: isTx ? Math.max(0, txTotal - txPot) : null,
+    txKomboDiskon: isTx ? txKomboDiskon() : null,
+    txAkhir: isTx ? Math.max(0, txTotal - txPot - txKomboDiskon()) : null,
     invoicePdf: isTx ? txInvoicePdf : null,
     updatedAt: nowIso,
     lastActivity: todayStr()
@@ -2106,14 +2132,15 @@ function renderDetail(){
     kvRows += "<dt>Transaksi</dt><dd>" + (td ? fmtDate(td) : "-") + "</dd>";
     if (td) kvRows += "<dt>Cek Kepuasan</dt><dd>" + fmtDate(addDaysStr(td, 5)) + "</dd>";
     if (l.txItems && l.txItems.length) {
-      kvRows += "<dt>Produk Dibeli</dt><dd>" + l.txItems.map(function(p){ return esc(p.name || "") + " &times; " + (Math.max(1, Number(p.qty) || 1)) + " — " + fmtRp((Number(p.price) || 0) * (Math.max(1, Number(p.qty) || 1))); }).join("<br>") + "</dd>";
+      kvRows += "<dt>Produk Dibeli</dt><dd>" + l.txItems.map(function(p){ return esc(p.name || "") + (p.kombo ? ' <span class="pill pill-mustard">Kombo Hemat</span>' : "") + " &times; " + (Math.max(1, Number(p.qty) || 1)) + " — " + fmtRp((Number(p.price) || 0) * (Math.max(1, Number(p.qty) || 1))); }).join("<br>") + "</dd>";
     } else if (l.txProduk) kvRows += "<dt>Produk Dibeli</dt><dd>" + esc(l.txProduk) + "</dd>";
     if (l.txInvoice) kvRows += "<dt>No Invoice</dt><dd>" + esc(l.txInvoice) + "</dd>";
     if (l.txKirim) kvRows += "<dt>Tgl Pengiriman</dt><dd>" + fmtDate(l.txKirim) + "</dd>";
     if (l.txRakit) kvRows += "<dt>Tgl Perakitan</dt><dd>" + fmtDate(l.txRakit) + "</dd>";
-    if (l.txVoucher) kvRows += "<dt>Voucher</dt><dd>" + esc(l.txVoucher) + "</dd>";
+    if (l.txVoucher) kvRows += "<dt>Voucher</dt><dd>" + esc(voucherDisplay(l.txVoucher)) + "</dd>";
     if (l.txTotal) kvRows += "<dt>Total Belanja</dt><dd>" + fmtRp(l.txTotal) + "</dd>";
     if (l.txPotongan) kvRows += "<dt>Potongan Voucher</dt><dd>" + fmtRp(l.txPotongan) + "</dd>";
+    if (l.txKomboDiskon) kvRows += "<dt>Diskon Kombo 10%</dt><dd>" + fmtRp(l.txKomboDiskon) + "</dd>";
     if (l.txAkhir != null) kvRows += "<dt>Total Akhir</dt><dd><b>" + fmtRp(l.txAkhir) + "</b></dd>";
     if (l.invoicePdf && l.invoicePdf.data) kvRows += '<dt>Invoice PDF</dt><dd><a href="' + l.invoicePdf.data + '" target="_blank" rel="noopener">' + esc(l.invoicePdf.name || "Lihat Invoice") + "</a></dd>";
   } else {
@@ -2613,11 +2640,172 @@ function toggleTxSection(){
 function txTotalSum(){
   return txProducts.reduce(function(s, p){ return s + (Number(p.price) || 0) * (Math.max(1, Number(p.qty) || 1)); }, 0);
 }
+/* Voucher Tersedia di dekoruma.com — dicek 7 Des 2026 (daftar per Desember 2026).
+   BNI & Mega s.d. 31 Des 2026; Jago s.d. 31 Des 2026; Pengguna Baru s.d. 31 Des 2030.
+   Voucher bank Agustus 2026 (DEKOUOB500, DEKOBNIREG125/500, DEKOMNDR500) sudah lewat
+   masa berlakunya dan tidak dimasukkan. Bila promo berganti, perbarui daftar ini —
+   opsi <select> diisi otomatis dari daftar ini. */
+const VOUCHERS = [
+  { code: "KLAIMBARU75", name: "Pengguna Baru — Voucher Belanja Rp75.000", kind: "fixed", value: 75000, min: 0, until: "2030-12-31", note: "Klaim di aplikasi, tanpa kode" },
+  { code: "DEKOBNI150", name: "BNI — Potongan Rp150.000", kind: "fixed", value: 150000, min: 3000000, until: "2026-12-31" },
+  { code: "DEKOBNIREG5", name: "BNI — Diskon 5% maks Rp1.500.000", kind: "percent", value: 5, max: 1500000, min: 8500000, until: "2026-12-31" },
+  { code: "DEKOMEGA5", name: "Bank Mega — Diskon 5% maks Rp500.000", kind: "percent", value: 5, max: 500000, min: 5000000, until: "2026-12-31" },
+  { code: "DEKOMEGA8", name: "Bank Mega — Diskon 8% maks Rp1.000.000", kind: "percent", value: 8, max: 1000000, min: 8500000, until: "2026-12-31" },
+  { code: "DEKOJAGO26", name: "Bank Jago — Potongan Rp75.000", kind: "fixed", value: 75000, min: 250000, until: "2026-12-31", note: "Kode offline: DEKOJAGO26OFF" },
+  { code: "ONGKIRNPL", name: "Gratis Ongkir Jabodetabek", kind: "fixed", value: 0, min: 0, until: "2099-12-30", note: "Gratis ongkir, bukan potongan harga barang" }
+];
+function voucherByCode(code){ return VOUCHERS.find(function(v){ return v.code === code; }) || null; }
+function voucherDisplay(code){
+  const v = voucherByCode(code);
+  if (!v) return code;
+  return v.name + (v.code.indexOf("DEKO") === 0 ? " (" + v.code + ")" : "");
+}
+function voucherDiscount(v, total){
+  if (!v) return 0;
+  if (total < (v.min || 0)) return 0;
+  if (v.kind === "fixed") return Math.min(v.value, total);
+  if (v.kind === "percent") return Math.min(Math.round(total * v.value / 100), v.max || Infinity);
+  return 0;
+}
+function voucherOptionLabel(v){
+  let s = v.code.indexOf("DEKO") === 0 ? v.code + " — " + v.name : v.name + " (klaim, tanpa kode)";
+  if (v.min) s += " (min. " + fmtRp(v.min) + ")";
+  return s;
+}
+function buildVoucherOptions(){
+  const sel = $("fTxVoucher");
+  if (!sel || sel.options.length) return;
+  sel.innerHTML = '<option value="">Tanpa voucher</option>' +
+    VOUCHERS.map(function(v){ return '<option value="' + v.code + '">' + esc(voucherOptionLabel(v)) + "</option>"; }).join("") +
+    '<option value="LAINNYA">Lainnya — isi kode manual</option>';
+}
+function currentTxVoucher(){
+  const code = $("fTxVoucher").value;
+  if (code === "LAINNYA") return $("fTxVoucherManual").value.trim() || null;
+  if (!code) return null;
+  return code;
+}
+function onVoucherChange(){
+  const code = $("fTxVoucher").value;
+  $("fTxVoucherManual").classList.toggle("hidden", code !== "LAINNYA");
+  const st = $("fTxVoucherStatus");
+  if (code === "LAINNYA") { if (st) st.textContent = ""; return; }
+  if (!code) { $("fTxPotongan").value = 0; if (st) st.textContent = ""; updateTxAkhir(); return; }
+  const v = voucherByCode(code);
+  if (!v) return;
+  const total = txTotalSum();
+  const pot = voucherDiscount(v, total);
+  $("fTxPotongan").value = pot;
+  if (st) {
+    if (total < (v.min || 0)) st.textContent = "Total belanja " + fmtRp(total) + " belum mencapai minimum " + fmtRp(v.min || 0) + " untuk voucher ini — potongan Rp0.";
+    else if (v.kind === "percent" && v.max && Math.round(total * v.value / 100) > v.max) st.textContent = "Diskon " + v.value + "% dibatasi maksimal " + fmtRp(v.max) + ".";
+    else if (v.note) st.textContent = v.note + ".";
+    else st.textContent = "";
+  }
+  updateTxAkhir();
+}
+/* Set Kombo Hemat — diambil LANGSUNG dari dekoruma.com/promosi/kombo-hemat-2026
+   (halaman promo "Beli 1 Set Furnitur, Ekstra Diskon 10%"). Diambil saat tombol
+   ditekan, jadi daftarnya selalu mengikuti situs; bila kampanye berakhir, hasilnya kosong. */
+const KOMBO_URL = "https://dekoruma.com/promosi/kombo-hemat-2026";
+let komboSets = []; /* [{room, name, items:[{name, listPrice, price}]}] */
+let komboNames = {}; /* nama produk (huruf kecil) -> true, untuk badge Kombo Hemat */
+function parseKomboPage(html){
+  const txt = html.replace(/<script[^>]*>[\s\S]*?<\/script>/g, " ").replace(/<style[^>]*>[\s\S]*?<\/style>/g, " ").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, " ").replace(/\s+/g, " ");
+  const headRe = /Kombo Hemat (Living Room|Dining Room|Bedroom|Kitchen|Bathroom|Kids Room)\s*Beli (1 Set Furnitur|2 Furnitur), Ekstra Diskon 10%/g;
+  const headers = [];
+  let hm;
+  while ((hm = headRe.exec(txt)) !== null) headers.push({ room: hm[1], kind: hm[2], end: hm.index + hm[0].length, index: hm.index });
+  const sets = [];
+  const perRoom = {};
+  for (let i = 0; i < headers.length; i++) {
+    const h = headers[i];
+    if (h.kind !== "1 Set Furnitur") continue; /* "Beli 2 Furnitur" bukan set tetap — dilewati */
+    const body = txt.slice(h.end, i + 1 < headers.length ? headers[i + 1].index : undefined);
+    const items = [];
+    const re = /(.+?) Rp ([\d,\.]+) (\d+) % Rp ([\d,\.]+)/g;
+    let m;
+    while ((m = re.exec(body)) !== null) {
+      let name = m[1].trim();
+      for (let k = 0; k < 3; k++) {
+        const before = name;
+        name = name.replace(/^.*Jabodetabek\s*/i, "").replace(/^.*\(\d+\s*Terjual\)\s*/i, "").replace(/^Tersisa \d+ lagi\s*/i, "").replace(/^\+\s*\d+\s*Ukuran\s*/i, "").trim();
+        if (name === before) break;
+      }
+      if (!name || name.length > 120) continue;
+      const price = Number(m[4].replace(/[,\.]/g, ""));
+      const listPrice = Number(m[2].replace(/[,\.]/g, ""));
+      if (!price) continue;
+      items.push({ name: name, listPrice: listPrice, price: price });
+    }
+    if (!items.length) continue;
+    perRoom[h.room] = (perRoom[h.room] || 0) + 1;
+    sets.push({ room: h.room, name: "Kombo Hemat " + h.room + " — Set " + perRoom[h.room], items: items });
+  }
+  return sets;
+}
+async function loadKomboSets(){
+  const st = $("fTxKomboStatus");
+  const resEl = $("fTxKomboResults");
+  if (st) st.textContent = "Memuat set Kombo Hemat dari dekoruma.com…";
+  if (resEl) resEl.innerHTML = "";
+  try {
+    const html = await fetchViaProxiesFast(KOMBO_URL);
+    komboSets = parseKomboPage(html);
+    komboNames = {};
+    komboSets.forEach(function(s){ s.items.forEach(function(it){ komboNames[it.name.toLowerCase()] = true; }); });
+    if (!komboSets.length) {
+      if (st) st.textContent = "Tidak ada Set Kombo Hemat yang aktif di dekoruma.com saat ini.";
+      return;
+    }
+    if (st) st.textContent = komboSets.length + " set Kombo Hemat ditemukan (data per " + fmtDate(todayStr()) + ").";
+    renderKomboSets();
+  } catch (e) {
+    if (st) st.textContent = "Gagal memuat dari dekoruma.com. Coba lagi, atau tambah produk manual di atas.";
+  }
+}
+function renderKomboSets(){
+  const el = $("fTxKomboResults");
+  if (!el) return;
+  el.innerHTML = komboSets.map(function(s, si){
+    const sub = s.items.reduce(function(a, it){ return a + (Number(it.price) || 0); }, 0);
+    const disc = Math.round(sub * 0.10);
+    return '<div class="prod-item" style="align-items:flex-start">' +
+      '<div class="prod-info"><div class="prod-name">' + esc(s.name) + ' <span class="pill pill-mustard">Kombo Hemat</span></div>' +
+      s.items.map(function(it){ return "<div class=\"small\">" + esc(it.name) + " — <span class=\"price\">" + fmtRp(it.price) + "</span></div>"; }).join("") +
+      '<div class="small" style="margin-top:4px">Subtotal set: <b>' + fmtRp(sub) + "</b> · Ekstra diskon 10%: <b>" + fmtRp(disc) + "</b> · Total set: <b>" + fmtRp(sub - disc) + "</b></div>" +
+      '<div class="prod-actions" style="margin-top:6px"><button type="button" class="btn btn-sm btn-teal" onclick="txAddKomboSet(' + si + ')">Tambah Set Ini</button></div>' +
+      "</div></div>";
+  }).join("");
+}
+function txAddKomboSet(si){
+  const set = komboSets[si];
+  if (!set) return;
+  set.items.forEach(function(it){
+    const ex = txProducts.find(function(x){ return x.kombo === set.name && x.name === it.name; });
+    if (ex) { ex.qty = (Number(ex.qty) || 1) + 1; }
+    else { txProducts.push({ name: it.name, price: it.price, listPrice: it.listPrice, image: "", url: "", sku: "", qty: 1, kombo: set.name }); }
+  });
+  renderTxProducts();
+  toast("Set " + set.name + " ditambahkan.");
+}
+function txKomboDiskon(){
+  const sub = txProducts.reduce(function(s, p){ return s + (p.kombo ? (Number(p.price) || 0) * (Math.max(1, Number(p.qty) || 1)) : 0); }, 0);
+  return Math.round(sub * 0.10);
+}
+function isKomboProduct(name){
+  return !!(name && komboNames[String(name).toLowerCase()]);
+}
 function updateTxAkhir(){
   const total = txTotalSum();
   const pot = Number($("fTxPotongan").value) || 0;
+  const kd = txKomboDiskon();
   $("fTxTotalText").textContent = fmtRp(total);
-  $("fTxAkhir").textContent = fmtRp(Math.max(0, total - pot));
+  const kdRow = $("fTxKomboDiskonRow");
+  if (kdRow) kdRow.classList.toggle("hidden", kd <= 0);
+  const kdText = $("fTxKomboDiskonText");
+  if (kdText) kdText.textContent = fmtRp(kd);
+  $("fTxAkhir").textContent = fmtRp(Math.max(0, total - pot - kd));
 }
 function renderTxProducts(){
   const el = $("fTxProdSelected");
@@ -2627,7 +2815,7 @@ function renderTxProducts(){
     el.innerHTML = txProducts.map(function(p, i){
       const line = (Number(p.price) || 0) * (Math.max(1, Number(p.qty) || 1));
       return '<div class="prod-item">' + thumbHtml(p) +
-        '<div class="prod-info"><div class="prod-name">' + esc(p.name) + "</div>" +
+        '<div class="prod-info"><div class="prod-name">' + esc(p.name) + (p.kombo ? ' <span class="pill pill-mustard">Kombo Hemat</span>' : "") + "</div>" +
         "<div>" + (p.listPrice ? '<span class="price-list">' + fmtRp(p.listPrice) + "</span>" : "") + '<span class="price">' + (p.price ? fmtRp(p.price) : "Harga belum terbaca") + "</span></div>" +
         '<div class="prod-actions" style="align-items:center">' +
           '<button type="button" class="btn btn-sm" onclick="txChangeQty(' + i + ',-1)">&minus;</button>' +
@@ -2660,7 +2848,7 @@ function txAddProduct(idx){
 }
 function txProductResultHtml(p, idx){
   return '<div class="prod-item">' + thumbHtml(p) +
-    '<div class="prod-info"><div class="prod-name">' + esc(p.name) + "</div>" +
+    '<div class="prod-info"><div class="prod-name">' + esc(p.name) + (isKomboProduct(p.name) ? ' <span class="pill pill-mustard">Kombo Hemat</span>' : "") + "</div>" +
     "<div>" + (p.listPrice ? '<span class="price-list">' + fmtRp(p.listPrice) + "</span>" : "") + '<span class="price">' + (p.price ? fmtRp(p.price) : "Harga belum terbaca") + "</span></div>" +
     '<div class="prod-actions">' +
       '<button type="button" class="btn btn-sm btn-teal" onclick="txAddProduct(' + idx + ')">Tambah</button>' +
@@ -2746,6 +2934,9 @@ function renderTxPdfStatus(){
   }
 }
 $("fTxPotongan").addEventListener("input", updateTxAkhir);
+buildVoucherOptions();
+$("fTxVoucher").addEventListener("change", onVoucherChange);
+$("fTxKomboLoadBtn").addEventListener("click", loadKomboSets);
 $("fTxProdSearchBtn").addEventListener("click", txRunSearch);
 $("fTxPasteBtn").addEventListener("click", txRunPasteUrl);
 $("fTxProdQuery").addEventListener("keydown", function(e){ if (e.key === "Enter") { e.preventDefault(); txRunSearch(); } });
@@ -2818,7 +3009,7 @@ function fRemoveFormProduct(idx){
 }
 function fProductResultHtml(p, idx){
   return '<div class="prod-item">' + thumbHtml(p) +
-    '<div class="prod-info"><div class="prod-name">' + esc(p.name) + "</div>" +
+    '<div class="prod-info"><div class="prod-name">' + esc(p.name) + (isKomboProduct(p.name) ? ' <span class="pill pill-mustard">Kombo Hemat</span>' : "") + "</div>" +
     "<div>" + (p.listPrice ? '<span class="price-list">' + fmtRp(p.listPrice) + "</span>" : "") + '<span class="price">' + (p.price ? fmtRp(p.price) : "Harga belum terbaca") + "</span></div>" +
     '<div class="prod-actions">' +
       '<button type="button" class="btn btn-sm btn-teal" onclick="fAddFormProduct(' + idx + ')">Tambah</button>' +
@@ -3139,7 +3330,7 @@ if ("serviceWorker" in navigator) {
 /* Pemeriksaan versi otomatis: saat aplikasi dibuka kembali (tab terlihat
    atau jendela fokus) dan server sudah punya versi baru, muat ulang agar
    tampilan tidak tertinggal versi lama. Gagal baca = diam, tidak blokir. */
-const APP_VERSION = "2026-12-06T16:54Z";
+const APP_VERSION = "2026-12-06T17:11Z";
 var lastVersionCheck = 0;
 function checkAppVersion() {
   if (document.hidden) return;
