@@ -602,7 +602,7 @@ a{color:var(--teal);font-weight:700}
         <textarea id="fProgres" placeholder="Catatan singkat pertemuan/progres, contoh: Sudah bertemu di store, tertarik sofa 3-seater, minta katalog dan simulasi harga..."></textarea>
       </div>
       <div class="field">
-        <label for="fEstimasi">Estimasi Nilai Proyek (Rp) <span class="opt">(opsional)</span></label>
+        <label for="fEstimasi">Estimasi Nilai Proyek (Rp) <span class="opt">(otomatis dari produk)</span></label>
         <input type="number" id="fEstimasi" min="0" step="1000" placeholder="0">
       </div>
       <div class="field">
@@ -1891,7 +1891,7 @@ function openEditLead(id){
   setFormStatus(l.status || "Cold");
   $("fNext").value = l.nextFollowUp || "";
   fNextTouched = false;
-  formProducts = (l.products || []).map(function(p){ return { name: p.name || "", price: p.price || 0, listPrice: p.listPrice || null, image: p.image || "", url: p.url || "", sku: p.sku || "" }; });
+  formProducts = (l.products || []).map(function(p){ return { name: p.name || "", price: p.price || 0, listPrice: p.listPrice || null, image: p.image || "", url: p.url || "", sku: p.sku || "", qty: Math.max(1, Number(p.qty) || 1) }; });
   fProdResults = [];
   fPastePreview = null;
   $("fProdResults").innerHTML = "";
@@ -2074,10 +2074,16 @@ function renderDetail(){
   }).join("") : '<p class="muted small">Belum ada riwayat follow-up.</p>';
   const prods = l.products || [];
   const prodsHtml = prods.length ? prods.map(function(p, i){
+    const qty = Math.max(1, Number(p.qty) || 1);
+    const line = (Number(p.price) || 0) * qty;
     return '<div class="prod-item">' + thumbHtml(p) +
       '<div class="prod-info"><div class="prod-name">' + esc(p.name) + "</div>" +
       '<div>' + (p.listPrice ? '<span class="price-list">' + fmtRp(p.listPrice) + "</span>" : "") + '<span class="price">' + (p.price ? fmtRp(p.price) : "Harga belum terbaca") + "</span></div>" +
-      '<div class="prod-actions">' +
+      '<div class="prod-actions" style="align-items:center">' +
+        '<button type="button" class="btn btn-sm" onclick="changeDetailQty(' + i + ',-1)">&minus;</button>' +
+        '<span style="min-width:26px;text-align:center;font-weight:700">' + qty + "</span>" +
+        '<button type="button" class="btn btn-sm" onclick="changeDetailQty(' + i + ',1)">+</button>' +
+        '<span class="price" style="margin-left:4px">' + fmtRp(line) + "</span>" +
         (p.url ? '<a class="btn btn-sm" href="' + esc(p.url) + '" target="_blank" rel="noopener">Buka Produk</a>' : "") +
         '<button type="button" class="btn btn-sm btn-danger" onclick="removeProduct(' + i + ')">Hapus</button>' +
       "</div></div></div>";
@@ -2192,19 +2198,39 @@ function removeProduct(idx){
   if (!l) return;
   const arr = (l.products || []).slice();
   arr.splice(idx, 1);
-  db.collection("leads").doc(detailId).update({ products: arr, updatedAt: new Date().toISOString(), lastActivity: todayStr() })
+  const upd = { products: arr, updatedAt: new Date().toISOString(), lastActivity: todayStr() };
+  const sum = arr.reduce(function(s, x){ return s + (Number(x.price) || 0) * (Math.max(1, Number(x.qty) || 1)); }, 0);
+  if (sum > 0) upd.estimasi = sum;
+  db.collection("leads").doc(detailId).update(upd)
     .then(function(){ toast("Produk incaran dihapus."); })
     .catch(function(e){ toast("Gagal menghapus produk: " + (e.code || "error")); });
+}
+function changeDetailQty(idx, d){
+  if (!db || !detailId) return;
+  const l = getLead(detailId);
+  if (!l) return;
+  const arr = (l.products || []).slice();
+  const p = arr[idx];
+  if (!p) return;
+  p.qty = Math.max(1, (Number(p.qty) || 1) + d);
+  const upd = { products: arr, updatedAt: new Date().toISOString(), lastActivity: todayStr() };
+  const sum = arr.reduce(function(s, x){ return s + (Number(x.price) || 0) * (Math.max(1, Number(x.qty) || 1)); }, 0);
+  if (sum > 0) upd.estimasi = sum;
+  db.collection("leads").doc(detailId).update(upd)
+    .catch(function(e){ toast("Gagal mengubah jumlah: " + (e.code || "error")); });
 }
 function saveProductToLead(p){
   if (!db || !detailId) return;
   const l = getLead(detailId);
   if (!l) return;
   const arr = (l.products || []).slice();
-  const dup = arr.some(function(x){ return (p.sku && x.sku && x.sku === p.sku) || (p.url && x.url === p.url); });
-  if (dup) { toast("Produk ini sudah tersimpan di lead ini."); return; }
-  arr.push({ name: p.name || "", price: p.price || 0, listPrice: p.listPrice || null, image: p.image || "", url: p.url || "", sku: p.sku || "" });
-  db.collection("leads").doc(detailId).update({ products: arr, updatedAt: new Date().toISOString(), lastActivity: todayStr() })
+  const ex = arr.find(function(x){ return (p.sku && x.sku && x.sku === p.sku) || (p.url && x.url === p.url); });
+  if (ex) { ex.qty = (Number(ex.qty) || 1) + 1; }
+  else { arr.push({ name: p.name || "", price: p.price || 0, listPrice: p.listPrice || null, image: p.image || "", url: p.url || "", sku: p.sku || "", qty: 1 }); }
+  const upd = { products: arr, updatedAt: new Date().toISOString(), lastActivity: todayStr() };
+  const sum = arr.reduce(function(s, x){ return s + (Number(x.price) || 0) * (Math.max(1, Number(x.qty) || 1)); }, 0);
+  if (sum > 0) upd.estimasi = sum;
+  db.collection("leads").doc(detailId).update(upd)
     .then(function(){ toast("Produk incaran tersimpan."); })
     .catch(function(e){ toast("Gagal menyimpan produk: " + (e.code || "error")); });
 }
@@ -2580,7 +2606,7 @@ function toggleTxSection(){
   const show = $("fStatus").value === "Sukses Transaksi";
   $("fTxSection").classList.toggle("hidden", !show);
   if (show && !txProducts.length && formProducts.length) {
-    txProducts = formProducts.map(function(p){ return { name: p.name || "", price: p.price || 0, listPrice: p.listPrice || null, image: p.image || "", url: p.url || "", sku: p.sku || "", qty: 1 }; });
+    txProducts = formProducts.map(function(p){ return { name: p.name || "", price: p.price || 0, listPrice: p.listPrice || null, image: p.image || "", url: p.url || "", sku: p.sku || "", qty: Math.max(1, Number(p.qty) || 1) }; });
   }
   renderTxProducts();
 }
@@ -2753,15 +2779,38 @@ $("fProdSearchBtn").addEventListener("click", fRunSearch);
 $("fPasteBtn").addEventListener("click", fRunPasteUrl);
 $("fProdQuery").addEventListener("keydown", function(e){ if (e.key === "Enter") { e.preventDefault(); fRunSearch(); } });
 
+function formProductsSum(){
+  return formProducts.reduce(function(s, p){ return s + (Number(p.price) || 0) * (Math.max(1, Number(p.qty) || 1)); }, 0);
+}
+function syncEstimasiFromProducts(){
+  if (!formProducts.length) return;
+  const sum = formProductsSum();
+  if (sum > 0) $("fEstimasi").value = sum;
+}
 function renderFormProducts(){
   const el = $("fProdSelected");
   if (!formProducts.length) { el.innerHTML = ""; return; }
   el.innerHTML = formProducts.map(function(p, i){
+    const qty = Math.max(1, Number(p.qty) || 1);
+    const line = (Number(p.price) || 0) * qty;
     return '<div class="prod-item">' + thumbHtml(p) +
       '<div class="prod-info"><div class="prod-name">' + esc(p.name) + "</div>" +
       "<div>" + (p.listPrice ? '<span class="price-list">' + fmtRp(p.listPrice) + "</span>" : "") + '<span class="price">' + (p.price ? fmtRp(p.price) : "Harga belum terbaca") + "</span></div>" +
-      '<div class="prod-actions"><button type="button" class="btn btn-sm btn-danger" onclick="fRemoveFormProduct(' + i + ')">Hapus</button></div></div></div>';
+      '<div class="prod-actions" style="align-items:center">' +
+        '<button type="button" class="btn btn-sm" onclick="fChangeQty(' + i + ',-1)">&minus;</button>' +
+        '<span style="min-width:26px;text-align:center;font-weight:700">' + qty + "</span>" +
+        '<button type="button" class="btn btn-sm" onclick="fChangeQty(' + i + ',1)">+</button>' +
+        '<span class="price" style="margin-left:4px">' + fmtRp(line) + "</span>" +
+        '<button type="button" class="btn btn-sm btn-danger" onclick="fRemoveFormProduct(' + i + ')">Hapus</button>' +
+      "</div></div></div>";
   }).join("");
+  syncEstimasiFromProducts();
+}
+function fChangeQty(idx, d){
+  const p = formProducts[idx];
+  if (!p) return;
+  p.qty = Math.max(1, (Number(p.qty) || 1) + d);
+  renderFormProducts();
 }
 function fRemoveFormProduct(idx){
   formProducts.splice(idx, 1);
@@ -2779,9 +2828,9 @@ function fProductResultHtml(p, idx){
 function fAddFormProduct(idx){
   const p = fProdResults[idx];
   if (!p) return;
-  const dup = formProducts.some(function(x){ return (p.sku && x.sku && x.sku === p.sku) || (p.url && x.url === p.url); });
-  if (dup) { toast("Produk ini sudah ada di formulir."); return; }
-  formProducts.push({ name: p.name || "", price: p.price || 0, listPrice: p.listPrice || null, image: p.image || "", url: p.url || "", sku: p.sku || "" });
+  const ex = formProducts.find(function(x){ return (p.sku && x.sku && x.sku === p.sku) || (p.url && x.url === p.url); });
+  if (ex) { ex.qty = (Number(ex.qty) || 1) + 1; }
+  else { formProducts.push({ name: p.name || "", price: p.price || 0, listPrice: p.listPrice || null, image: p.image || "", url: p.url || "", sku: p.sku || "", qty: 1 }); }
   renderFormProducts();
 }
 function fRunSearch(){
@@ -2843,9 +2892,9 @@ function fRunPasteUrl(){
 function fSavePastePreview(){
   if (!fPastePreview) return;
   const p = fPastePreview;
-  const dup = formProducts.some(function(x){ return (p.sku && x.sku && x.sku === p.sku) || (p.url && x.url === p.url); });
-  if (dup) { toast("Produk ini sudah ada di formulir."); return; }
-  formProducts.push({ name: p.name || "", price: p.price || 0, listPrice: p.listPrice || null, image: p.image || "", url: p.url || "", sku: p.sku || "" });
+  const ex = formProducts.find(function(x){ return (p.sku && x.sku && x.sku === p.sku) || (p.url && x.url === p.url); });
+  if (ex) { ex.qty = (Number(ex.qty) || 1) + 1; }
+  else { formProducts.push({ name: p.name || "", price: p.price || 0, listPrice: p.listPrice || null, image: p.image || "", url: p.url || "", sku: p.sku || "", qty: 1 }); }
   fPastePreview = null;
   $("fPasteArea").innerHTML = "";
   $("fProdUrl").value = "";
@@ -3090,7 +3139,7 @@ if ("serviceWorker" in navigator) {
 /* Pemeriksaan versi otomatis: saat aplikasi dibuka kembali (tab terlihat
    atau jendela fokus) dan server sudah punya versi baru, muat ulang agar
    tampilan tidak tertinggal versi lama. Gagal baca = diam, tidak blokir. */
-const APP_VERSION = "2026-12-06T16:45Z";
+const APP_VERSION = "2026-12-06T16:54Z";
 var lastVersionCheck = 0;
 function checkAppVersion() {
   if (document.hidden) return;
