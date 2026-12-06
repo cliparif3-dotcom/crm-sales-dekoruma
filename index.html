@@ -616,6 +616,53 @@ a{color:var(--teal);font-weight:700}
         </div>
         <input type="hidden" id="fStatus" value="Cold">
       </div>
+      <div class="field hidden" id="fTxSection">
+        <div class="detail-block" style="margin-top:2px">
+          <h3>Detail Transaksi</h3>
+          <p class="muted small" style="line-height:1.5;margin-bottom:12px">Diisi saat status Sukses Transaksi. Total akhir dihitung otomatis dari total belanja dikurangi potongan voucher.</p>
+          <div class="field">
+            <label for="fTxProduk">Produk yang Dibeli *</label>
+            <input type="text" id="fTxProduk" placeholder="Contoh: Sofa 3-seater Heim Studio">
+          </div>
+          <div class="field">
+            <label for="fTxInvoice">No Invoice *</label>
+            <input type="text" id="fTxInvoice" placeholder="Contoh: INV/2026/XII/001">
+          </div>
+          <div class="field">
+            <label for="fTxKirim">Tanggal Pengiriman *</label>
+            <input type="date" id="fTxKirim">
+          </div>
+          <div class="field">
+            <label for="fTxRakit">Tanggal Perakitan <span class="opt">(opsional)</span></label>
+            <input type="date" id="fTxRakit">
+          </div>
+          <div class="field">
+            <label for="fTxVoucher">Voucher yang Dipakai <span class="opt">(opsional)</span></label>
+            <input type="text" id="fTxVoucher" placeholder="Contoh: DEKORUMA10 — kosongkan bila tidak ada">
+          </div>
+          <div class="field">
+            <label for="fTxTotal">Total Belanja (Rp) *</label>
+            <input type="number" id="fTxTotal" min="0" step="1000" placeholder="0">
+          </div>
+          <div class="field">
+            <label for="fTxPotongan">Potongan Voucher (Rp) <span class="opt">(opsional)</span></label>
+            <input type="number" id="fTxPotongan" min="0" step="1000" placeholder="0">
+          </div>
+          <div class="field">
+            <label>Total Akhir (Rp)</label>
+            <div id="fTxAkhir" style="font-size:22px;font-weight:800">Rp0</div>
+          </div>
+          <div class="field">
+            <label>File Invoice (PDF) <span class="opt">(opsional, maks 600 KB)</span></label>
+            <input type="file" id="fTxPdfFile" accept="application/pdf,.pdf">
+            <div id="fTxPdfStatus" class="search-status muted"></div>
+            <div style="display:flex;gap:8px;margin-top:8px">
+              <button type="button" class="btn btn-sm hidden" id="fTxPdfView">Lihat PDF</button>
+              <button type="button" class="btn btn-sm btn-danger hidden" id="fTxPdfRemove">Hapus PDF</button>
+            </div>
+          </div>
+        </div>
+      </div>
       <div class="field">
         <label for="fNext">Follow-up Berikutnya <span class="opt">(opsional)</span></label>
         <input type="date" id="fNext">
@@ -1491,7 +1538,7 @@ function leadCardHtml(lead, extraLine){
       '<span class="lead-name">' + esc(lead.nama) + " " + displayPills(lead) + cad + "</span>" +
       '<span class="lead-meta">' +
         (lead.sumber ? esc(lead.sumber) + " &middot; " : "") +
-        (lead.estimasi ? "<b>" + fmtRp(lead.estimasi) + "</b>" : "") +
+        (lead.status === "Sukses Transaksi" && lead.txAkhir != null ? "<b>" + fmtRp(lead.txAkhir) + "</b>" : (lead.estimasi ? "<b>" + fmtRp(lead.estimasi) + "</b>" : "")) +
         (prog ? "<br>" + esc(prog) : "") +
         prodLine + dateLine + (extraLine || "") +
       "</span>" +
@@ -1513,7 +1560,7 @@ function renderDashboard(){
   const closings = leads.filter(function(l){
     return l.status === "Sukses Transaksi" && String(l.transactionDate || l.dealAt || "").slice(0, 7) === cm;
   });
-  const omzet = closings.reduce(function(s, l){ return s + (Number(l.estimasi) || 0); }, 0);
+  const omzet = closings.reduce(function(s, l){ return s + (Number(l.txAkhir) || Number(l.estimasi) || 0); }, 0);
   $("dashStats").innerHTML =
     '<div class="dash-grid">' +
     dashBox(monthLeads.length, "Dihubungi Bulan Ini") +
@@ -1701,7 +1748,7 @@ function repTransaksiHtml(){
   const closings = leads.filter(function(l){
     return l.status === "Sukses Transaksi" && String(l.transactionDate || l.dealAt || "").slice(0, 7) === repPeriod;
   });
-  const omzet = closings.reduce(function(s, l){ return s + (Number(l.estimasi) || 0); }, 0);
+  const omzet = closings.reduce(function(s, l){ return s + (Number(l.txAkhir) || Number(l.estimasi) || 0); }, 0);
   const avg = closings.length ? Math.round(omzet / closings.length) : 0;
   let h = '<div class="card"><h3 style="margin-bottom:6px">Transaksi &amp; Closing &middot; ' + fmtMonth(repPeriod) + "</h3>";
   h += repRow("Total closing", closings.length, "");
@@ -1804,6 +1851,9 @@ $("addLeadBtn").addEventListener("click", function(){
   $("fPasteArea").innerHTML = "";
   $("fProdQuery").value = "";
   $("fProdUrl").value = "";
+  txInvoicePdf = null;
+  renderTxPdfStatus();
+  updateTxAkhir();
   $("leadFormBadge").textContent = "Lead Baru";
   $("leadFormTitle").textContent = "Tambah Lead";
   $("deleteLeadBtn").classList.add("hidden");
@@ -1830,6 +1880,17 @@ function openEditLead(id){
   $("fProdQuery").value = "";
   $("fProdUrl").value = "";
   renderFormProducts();
+  $("fTxProduk").value = l.txProduk || "";
+  $("fTxInvoice").value = l.txInvoice || "";
+  $("fTxKirim").value = l.txKirim || "";
+  $("fTxRakit").value = l.txRakit || "";
+  $("fTxVoucher").value = l.txVoucher || "";
+  $("fTxTotal").value = (l.txTotal != null && l.txTotal !== "") ? l.txTotal : "";
+  $("fTxPotongan").value = (l.txPotongan != null && l.txPotongan !== "") ? l.txPotongan : "";
+  txInvoicePdf = (l.invoicePdf && l.invoicePdf.data) ? { name: l.invoicePdf.name || "invoice.pdf", size: l.invoicePdf.size || 0, data: l.invoicePdf.data } : null;
+  $("fTxPdfFile").value = "";
+  renderTxPdfStatus();
+  toggleTxSection();
   $("leadFormBadge").textContent = "Edit Lead";
   $("leadFormTitle").textContent = "Edit Lead";
   $("deleteLeadBtn").classList.remove("hidden");
@@ -1851,6 +1912,9 @@ $("leadForm").addEventListener("submit", function(e){
     manual = fNextTouched;
     if (!nextVal && !fNextTouched) nextVal = addDaysStr(todayStr(), 1);
   }
+  const isTx = status === "Sukses Transaksi";
+  const txTotal = Number($("fTxTotal").value) || 0;
+  const txPot = Number($("fTxPotongan").value) || 0;
   const data = {
     nama: $("fNama").value.trim(),
     wa: normWa($("fWa").value.trim()),
@@ -1861,10 +1925,25 @@ $("leadForm").addEventListener("submit", function(e){
     nextFollowUp: nextVal,
     followUpManual: manual,
     products: formProducts.slice(),
+    txProduk: isTx ? $("fTxProduk").value.trim() : null,
+    txInvoice: isTx ? $("fTxInvoice").value.trim() : null,
+    txKirim: isTx ? ($("fTxKirim").value || null) : null,
+    txRakit: isTx ? ($("fTxRakit").value || null) : null,
+    txVoucher: isTx ? $("fTxVoucher").value.trim() : null,
+    txTotal: isTx ? txTotal : null,
+    txPotongan: isTx ? txPot : null,
+    txAkhir: isTx ? Math.max(0, txTotal - txPot) : null,
+    invoicePdf: isTx ? txInvoicePdf : null,
     updatedAt: nowIso,
     lastActivity: todayStr()
   };
   if (!data.nama || !data.wa) { toast("Nama dan nomor WA wajib diisi."); return; }
+  if (isTx) {
+    if (!$("fTxProduk").value.trim()) { toast("Produk yang dibeli wajib diisi untuk status Sukses Transaksi."); return; }
+    if (!$("fTxInvoice").value.trim()) { toast("No invoice wajib diisi untuk status Sukses Transaksi."); return; }
+    if (!$("fTxKirim").value) { toast("Tanggal pengiriman wajib diisi untuk status Sukses Transaksi."); return; }
+    if (txTotal <= 0) { toast("Total belanja wajib diisi untuk status Sukses Transaksi."); return; }
+  }
   if (id) {
     /* Migrasi: tulis progres, berhenti menulis kebutuhan. */
     data.kebutuhan = firebase.firestore.FieldValue.delete();
@@ -1986,6 +2065,15 @@ function renderDetail(){
     const td = String(l.transactionDate || l.dealAt || "").slice(0, 10);
     kvRows += "<dt>Transaksi</dt><dd>" + (td ? fmtDate(td) : "-") + "</dd>";
     if (td) kvRows += "<dt>Cek Kepuasan</dt><dd>" + fmtDate(addDaysStr(td, 5)) + "</dd>";
+    if (l.txProduk) kvRows += "<dt>Produk Dibeli</dt><dd>" + esc(l.txProduk) + "</dd>";
+    if (l.txInvoice) kvRows += "<dt>No Invoice</dt><dd>" + esc(l.txInvoice) + "</dd>";
+    if (l.txKirim) kvRows += "<dt>Tgl Pengiriman</dt><dd>" + fmtDate(l.txKirim) + "</dd>";
+    if (l.txRakit) kvRows += "<dt>Tgl Perakitan</dt><dd>" + fmtDate(l.txRakit) + "</dd>";
+    if (l.txVoucher) kvRows += "<dt>Voucher</dt><dd>" + esc(l.txVoucher) + "</dd>";
+    if (l.txTotal) kvRows += "<dt>Total Belanja</dt><dd>" + fmtRp(l.txTotal) + "</dd>";
+    if (l.txPotongan) kvRows += "<dt>Potongan Voucher</dt><dd>" + fmtRp(l.txPotongan) + "</dd>";
+    if (l.txAkhir != null) kvRows += "<dt>Total Akhir</dt><dd><b>" + fmtRp(l.txAkhir) + "</b></dd>";
+    if (l.invoicePdf && l.invoicePdf.data) kvRows += '<dt>Invoice PDF</dt><dd><a href="' + l.invoicePdf.data + '" target="_blank" rel="noopener">' + esc(l.invoicePdf.name || "Lihat Invoice") + "</a></dd>";
   } else {
     kvRows += "<dt>Follow-up</dt><dd>" + (l.nextFollowUp ? fmtDate(l.nextFollowUp) + " (" + relLabel(l.nextFollowUp) + ")" : "Belum dijadwalkan") + "</dd>";
   }
@@ -2444,7 +2532,60 @@ function setFormStatus(s){
   document.querySelectorAll("#fStatusPills .status-btn").forEach(function(b){
     b.classList.toggle("current", b.getAttribute("data-status") === s);
   });
+  toggleTxSection();
 }
+
+/* ---------------- Detail transaksi (status Sukses) ---------------- */
+let txInvoicePdf = null; /* {name, size, data} data URL PDF, atau null */
+function toggleTxSection(){
+  const show = $("fStatus").value === "Sukses Transaksi";
+  $("fTxSection").classList.toggle("hidden", !show);
+  if (show && !$("fTxProduk").value.trim() && formProducts.length) {
+    $("fTxProduk").value = formProducts[0].name || "";
+  }
+  updateTxAkhir();
+}
+function updateTxAkhir(){
+  const total = Number($("fTxTotal").value) || 0;
+  const pot = Number($("fTxPotongan").value) || 0;
+  $("fTxAkhir").textContent = fmtRp(Math.max(0, total - pot));
+}
+function renderTxPdfStatus(){
+  const st = $("fTxPdfStatus");
+  if (txInvoicePdf) {
+    st.textContent = "File: " + txInvoicePdf.name + " (" + Math.round((txInvoicePdf.size || 0) / 1024) + " KB)";
+    $("fTxPdfView").classList.remove("hidden");
+    $("fTxPdfRemove").classList.remove("hidden");
+  } else {
+    st.textContent = "Belum ada file invoice.";
+    $("fTxPdfView").classList.add("hidden");
+    $("fTxPdfRemove").classList.add("hidden");
+  }
+}
+$("fTxTotal").addEventListener("input", updateTxAkhir);
+$("fTxPotongan").addEventListener("input", updateTxAkhir);
+$("fTxPdfFile").addEventListener("change", function(){
+  const file = this.files && this.files[0];
+  if (!file) return;
+  const isPdf = (file.type === "application/pdf") || /\.pdf$/i.test(file.name || "");
+  if (!isPdf) { toast("Pilih file PDF ya."); this.value = ""; return; }
+  if (file.size > 600 * 1024) { toast("File PDF maksimal 600 KB. Kompres dulu ya."); this.value = ""; return; }
+  const reader = new FileReader();
+  reader.onload = function(){
+    txInvoicePdf = { name: file.name, size: file.size, data: reader.result };
+    renderTxPdfStatus();
+  };
+  reader.onerror = function(){ toast("File PDF tidak bisa dibaca."); };
+  reader.readAsDataURL(file);
+});
+$("fTxPdfView").addEventListener("click", function(){
+  if (txInvoicePdf && txInvoicePdf.data) window.open(txInvoicePdf.data, "_blank");
+});
+$("fTxPdfRemove").addEventListener("click", function(){
+  txInvoicePdf = null;
+  $("fTxPdfFile").value = "";
+  renderTxPdfStatus();
+});
 document.querySelectorAll("#fStatusPills .status-btn").forEach(function(b){
   b.addEventListener("click", function(){ setFormStatus(b.getAttribute("data-status")); });
 });
@@ -2790,7 +2931,7 @@ if ("serviceWorker" in navigator) {
 /* Pemeriksaan versi otomatis: saat aplikasi dibuka kembali (tab terlihat
    atau jendela fokus) dan server sudah punya versi baru, muat ulang agar
    tampilan tidak tertinggal versi lama. Gagal baca = diam, tidak blokir. */
-const APP_VERSION = "2026-11-14T05:44Z";
+const APP_VERSION = "2026-12-06T16:25Z";
 var lastVersionCheck = 0;
 function checkAppVersion() {
   if (document.hidden) return;
